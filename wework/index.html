@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-bs-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CyberKey Studio — 3D 機械式鍵盤自訂與試打平台</title>
+  <!-- Bootstrap 5.3 CSS -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <!-- Bootstrap Icons -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
+  <!-- Google Fonts -->
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- 頂部極簡浮動資訊列 -->
+  <header class="floating-header">
+    <div class="brand-pill">
+      <span class="brand-dot"></span>
+      <span class="fw-bold tracking-wide">CYBERKEY</span>
+      <span class="text-secondary small d-none d-sm-inline">3D STUDIO</span>
+    </div>
+
+    <div class="header-actions d-flex align-items-center gap-2">
+      <div class="status-pill d-none d-md-flex align-items-center gap-2">
+        <span id="hudLayout" class="badge bg-info-subtle text-info border border-info-subtle">75%</span>
+        <span id="hudSwitch" class="small text-light">Gateron Oil King</span>
+      </div>
+      <button class="btn btn-sm btn-cyber-outline" data-bs-toggle="modal" data-bs-target="#bomModal">
+        <i class="bi bi-list-check me-1"></i>配置清單
+      </button>
+      <button class="btn btn-sm btn-cyber-outline" data-bs-toggle="modal" data-bs-target="#switchCompareModal">
+        <i class="bi bi-sliders2 me-1"></i>軸體總表
+      </button>
+    </div>
+  </header>
+
+  <!-- 左側滑動置前可收合選單 (Drawer) -->
+  <aside id="configDrawer" class="config-drawer" aria-label="鍵盤客製化選單">
+    <!-- 邊緣小箭頭開關 -->
+    <button id="drawerToggleBtn" class="drawer-toggle-btn" type="button" title="展開/收合自訂選單">
+      <i class="bi bi-chevron-right toggle-arrow"></i>
+      <span class="toggle-label">自訂</span>
+    </button>
+
+    <div class="drawer-inner">
+      <div class="drawer-header">
+        <div>
+          <h6 class="mb-0 fw-bold text-white"><i class="bi bi-cpu me-2 text-info"></i>客製化控制台</h6>
+          <small class="text-secondary">更改選項時，中央 3D 鍵盤將即時同步</small>
+        </div>
+        <button id="drawerCloseIcon" class="btn btn-sm btn-link text-secondary p-1" type="button" title="收合選單">
+          <i class="bi bi-x-lg"></i>
+        </button>
+      </div>
+
+      <!-- 選單分類頁籤 -->
+      <ul class="nav nav-pills nav-fill drawer-tabs px-3 pt-2" id="configTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+          <button class="nav-link active" data-bs-toggle="pill" data-bs-target="#tab-body" type="button">外型</button>
+        </li>
+        <li class="nav-item" role="presentation">
+          <button class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-keycap" type="button">鍵帽</button>
+        </li>
+        <li class="nav-item" role="presentation">
+          <button class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-switch" type="button">軸體</button>
+        </li>
+        <li class="nav-item" role="presentation">
+          <button class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-rgb" type="button">RGB</button>
+        </li>
+      </ul>
+
+      <!-- 選單捲動內容區 -->
+      <div class="drawer-body tab-content">
+
+        <!-- 頁籤 1：配列與外殼 -->
+        <div class="tab-pane fade show active" id="tab-body">
+          <div class="section-block">
+            <label class="section-label">鍵盤配列 (% 數)</label>
+            <div id="layoutOptions" class="option-grid-3"></div>
+          </div>
+
+          <div class="section-block">
+            <label class="section-label">外殼材質質感</label>
+            <div id="materialOptions" class="d-grid gap-2"></div>
+          </div>
+
+          <div class="section-block">
+            <label class="section-label">外殼配色</label>
+            <div id="caseColorOptions" class="swatch-grid"></div>
+          </div>
+        </div>
+
+        <!-- 頁籤 2：鍵帽主題 -->
+        <div class="tab-pane fade" id="tab-keycap">
+          <div class="section-block">
+            <label class="section-label">鍵帽配色主題</label>
+            <div id="keycapThemeOptions" class="d-grid gap-2"></div>
+          </div>
+        </div>
+
+        <!-- 頁籤 3：5 大熱門軸體 + 即時參數卡 -->
+        <div class="tab-pane fade" id="tab-switch">
+          <div class="section-block">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <label class="section-label mb-0">熱門軸體（切換即試聽）</label>
+              <button class="btn btn-link btn-sm text-info p-0 text-decoration-none" data-bs-toggle="modal" data-bs-target="#switchCompareModal">
+                詳細比較 <i class="bi bi-box-arrow-up-right"></i>
+              </button>
+            </div>
+            <div id="switchOptions" class="d-grid gap-2"></div>
+          </div>
+
+          <!-- 軸體即時參數卡 -->
+          <div id="switchSpecCard" class="spec-card mt-3"></div>
+        </div>
+
+        <!-- 頁籤 4：RGB 燈效 -->
+        <div class="tab-pane fade" id="tab-rgb">
+          <div class="section-block">
+            <label class="section-label">燈效模式</label>
+            <div id="rgbModeOptions" class="option-grid-2"></div>
+          </div>
+
+          <div class="section-block">
+            <label class="section-label d-flex justify-content-between">
+              <span>自訂燈色（呼吸 / 觸發 / 靜態）</span>
+              <span id="rgbColorHex" class="font-mono text-info">#00f0ff</span>
+            </label>
+            <div class="d-flex align-items-center gap-2">
+              <input type="color" id="rgbColorPicker" class="form-control form-control-color bg-dark border-secondary" value="#00f0ff" />
+              <div class="d-flex gap-1 flex-wrap" id="rgbQuickColors"></div>
+            </div>
+          </div>
+
+          <div class="section-block">
+            <label class="section-label d-flex justify-content-between">
+              <span>發光亮度</span>
+              <span id="rgbBrightnessVal" class="font-mono text-info">85%</span>
+            </label>
+            <input type="range" id="rgbBrightness" class="form-range cyber-range" min="20" max="100" value="85" />
+          </div>
+
+          <div class="section-block">
+            <label class="section-label d-flex justify-content-between">
+              <span>動態速度</span>
+              <span id="rgbSpeedVal" class="font-mono text-info">5</span>
+            </label>
+            <input type="range" id="rgbSpeed" class="form-range cyber-range" min="1" max="10" value="5" />
+          </div>
+        </div>
+
+      </div>
+
+      <!-- 選單底部：快速規格摘要 + 確定收起按鈕 -->
+      <div class="drawer-footer">
+        <div class="d-flex justify-content-between align-items-center small text-secondary mb-2">
+          <span id="drawerSummaryText">75% (84鍵) · 陽極鋁 · 油王軸</span>
+          <button class="btn btn-link btn-sm text-info p-0 text-decoration-none" data-bs-toggle="modal" data-bs-target="#bomModal">完整 BOM</button>
+        </div>
+        <button id="confirmCloseBtn" class="btn btn-cyber-primary w-100 fw-bold" type="button">
+          <i class="bi bi-check2-circle me-1"></i>確定並收起選單
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 中央滿版 3D 鍵盤互動舞台 -->
+  <main id="stage" class="stage-viewport">
+    <div class="stage-grid-bg"></div>
+
+    <!-- 3D 視角容器 -->
+    <div class="scene-3d">
+      <div id="keyboard3D" class="keyboard-3d">
+        <!-- 由 app.js 動態生成 3D 六面外殼與按鍵 -->
+      </div>
+    </div>
+
+    <!-- 底部極簡浮動控制列（視角切換 + 即時按鍵回饋） -->
+    <div class="floating-bottom-bar">
+      <div class="key-telemetry">
+        <span class="telemetry-dot"></span>
+        <span class="text-secondary small">觸發：</span>
+        <code id="lastKeyCode" class="text-info fw-bold">READY</code>
+        <span class="text-secondary small ms-2">計數：</span>
+        <span id="keyPressCount" class="font-mono text-light small">0</span>
+      </div>
+
+      <div class="view-controls btn-group btn-group-sm" role="group" aria-label="3D 視角快捷鍵">
+        <button class="btn btn-cyber-ghost" data-view="iso" title="45度立體視角">立體</button>
+        <button class="btn btn-cyber-ghost" data-view="top" title="正俯視（適合試打）">俯視</button>
+        <button class="btn btn-cyber-ghost" data-view="side" title="側角檢視外殼厚度">側視</button>
+        <button class="btn btn-cyber-ghost" data-view="reset" title="重設縮放與角度"><i class="bi bi-arrow-counterclockwise"></i></button>
+      </div>
+
+      <button id="muteBtn" class="btn btn-sm btn-cyber-ghost" title="開啟/靜音音效">
+        <i class="bi bi-volume-up-fill text-info"></i>
+      </button>
+    </div>
+
+    <div class="stage-hint">
+      <i class="bi bi-mouse me-1"></i>拖曳旋轉 3D 視角 · 滾輪縮放 · 直接敲擊實體鍵盤或點擊按鍵試打
+    </div>
+  </main>
+
+  <!-- Modal 1：完整零件配置清單 (BOM，無價格) -->
+  <div class="modal fade" id="bomModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content cyber-modal">
+        <div class="modal-header border-secondary-subtle">
+          <h5 class="modal-title fw-bold"><i class="bi bi-box-seam text-info me-2"></i>客製化零件配置清單 (BOM)</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body" id="bomModalBody">
+          <!-- 由 app.js 動態填入 -->
+        </div>
+        <div class="modal-footer border-secondary-subtle">
+          <button id="copyBomBtn" type="button" class="btn btn-cyber-primary">
+            <i class="bi bi-clipboard me-1"></i>複製配置清單
+          </button>
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">關閉</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 2：5 款熱門軸體規格總表比較 -->
+  <div class="modal fade" id="switchCompareModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+      <div class="modal-content cyber-modal">
+        <div class="modal-header border-secondary-subtle">
+          <h5 class="modal-title fw-bold"><i class="bi bi-sliders2 text-info me-2"></i>市面熱門 5 大軸體參數比較</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div class="table-responsive">
+            <table class="table table-dark table-hover align-middle mb-0 small">
+              <thead>
+                <tr class="text-info border-secondary">
+                  <th>軸體名稱</th>
+                  <th>類型</th>
+                  <th>觸發克數</th>
+                  <th>觸發 / 總鍵程</th>
+                  <th>聲學與手感特色</th>
+                  <th class="text-end">操作</th>
+                </tr>
+              </thead>
+              <tbody id="switchCompareTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bootstrap 5.3 JS Bundle -->
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <!-- 專案核心模組 -->
+  <script src="data.js"></script>
+  <script src="audio.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
