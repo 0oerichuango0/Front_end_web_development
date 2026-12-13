@@ -1,5 +1,5 @@
 // ==================== Web Audio API 真實軸體實錄音效引擎 ====================
-// 支援直接讀取 Mechvibes 實錄音效包 (config.json + .ogg/.wav/.mp3)
+// 自動偵測 Mechvibes 實錄音效包格式（支援 single 單檔切割 / multi 多檔獨立）
 // 若尚未放入實錄檔案，將自動退回內建合成音
 
 // 瀏覽器 KeyboardEvent.code 對應 Mechvibes / uIOhook 鍵碼表
@@ -59,11 +59,42 @@ class SwitchAudioEngine {
     this.muted = muted;
   }
 
+  // [自動偵測] 從 defines 內容判斷實際上是 single（時間軸陣列）還是 multi（檔名字串）
+  _detectPackType(config, validKeys) {
+    const defines = config.defines || {};
+    if (validKeys.length > 0) {
+      const sample = defines[validKeys[0]];
+      if (typeof sample === "string") return "multi";
+      if (Array.isArray(sample) && typeof sample[0] === "string") return "multi";
+      if (sample && typeof sample === "object" && !Array.isArray(sample)) return "multi";
+      if (Array.isArray(sample) && typeof sample[0] === "number") return "single";
+    }
+    return config.key_define_type || "single";
+  }
+
+  // [自動偵測] 從單筆定義中取出實際音檔名稱
+  _extractFilename(def) {
+    let raw = null;
+    if (typeof def === "string") raw = def;
+    else if (Array.isArray(def) && typeof def[0] === "string") raw = def[0];
+    else if (def && typeof def === "object") {
+      raw = def.down || def.press || Object.values(def).find(v => typeof v === "string");
+    }
+    return raw ? raw.replace(/^\.\//, "") : null;
+  }
+
   // 預載指定軸體的實錄音效包
   async loadPack(switchId) {
     if (this.packs.has(switchId)) return this.packs.get(switchId);
 
-    const entry = { status: "loading", type: null, config: null, spriteBuffer: null, multiBuffers: new Map(), validKeys: [] };
+    const entry = {
+      status: "loading",
+      type: null,
+      config: null,
+      spriteBuffer: null,
+      multiBuffers: new Map(),
+      validKeys: []
+    };
     this.packs.set(switchId, entry);
 
     try {
@@ -74,24 +105,57 @@ class SwitchAudioEngine {
 
       const config = await res.json();
       entry.config = config;
-      entry.type = config.key_define_type || "single";
 
-      // 整理所有有效按鍵定義
       const defines = config.defines || {};
-      entry.validKeys = Object.keys(defines).filter(k => defines[k] !== null && defines[k] !== undefined);
+      entry.validKeys = Object.keys(defines).filter(
+        k => defines[k] !== null && defines[k] !== undefined && defines[k] !== ""
+      );
+
+      // [修正] 依 defines 實際結構自動判斷 single 或 multi，避免 config.sound 為 undefined
+      entry.type = this._detectPackType(config, entry.validKeys);
 
       if (entry.type === "single") {
-        const audioRes = await fetch(`${basePath}/${config.sound}`);
-        if (!audioRes.ok) throw new Error(`找不到音檔 ${config.sound}`);
-        const arrayBuf = await audioRes.arrayBuffer();
-        entry.spriteBuffer = await this.ctx.decodeAudioData(arrayBuf);
-      } else if (entry.type === "multi") {
-        // 找出所有不重複的音檔並預先解碼
+        // 依序嘗試 config 內指定的檔名與常見預設檔名
+        const candidates = [
+          config.sound,
+          config.sound_file,
+          config.audio,
+          config.file,
+          "sound.ogg",
+          "sound.wav",
+          "sound.mp3",
+          "audio.ogg",
+          "audio.wav",
+          "audio.mp3",
+          "concatenated_audio.wav",
+          "concatenated_audio.ogg"
+        ].filter(Boolean);
+
+        let loadedBuffer = null;
+        for (const filename of [...new Set(candidates)]) {
+          const cleanName = String(filename).replace(/^\.\//, "");
+          const audioRes = await fetch(`${basePath}/${cleanName}`);
+          if (audioRes.ok) {
+            const arrayBuf = await audioRes.arrayBuffer();
+            loadedBuffer = await this.ctx.decodeAudioData(arrayBuf);
+            break;
+          }
+        }
+
+        if (!loadedBuffer) {
+          throw new Error(`找不到單一音檔（config 欄位：${Object.keys(config).join(", ")}）`);
+        }
+        entry.spriteBuffer = loadedBuffer;
+      } else {
+        // multi 模式：收集所有不重複音檔並預先解碼
         const uniqueFiles = new Set();
         entry.validKeys.forEach(k => {
-          if (typeof defines[k] === "string") uniqueFiles.add(defines[k]);
+          const fn = this._extractFilename(defines[k]);
+          if (fn) uniqueFiles.add(fn);
         });
-        if (config.sound && typeof config.sound === "string") uniqueFiles.add(config.sound);
+        if (typeof config.sound === "string" && config.sound) {
+          uniqueFiles.add(config.sound.replace(/^\.\//, ""));
+        }
 
         await Promise.all([...uniqueFiles].map(async (file) => {
           try {
@@ -101,10 +165,14 @@ class SwitchAudioEngine {
             entry.multiBuffers.set(file, buf);
           } catch (_) { /* 略過單一壞檔 */ }
         }));
+
+        if (entry.multiBuffers.size === 0) {
+          throw new Error(`多檔模式未成功載入任何音檔（共嘗試 ${uniqueFiles.size} 個檔案）`);
+        }
       }
 
       entry.status = "ready";
-      console.info(`[Audio] 已載入真實實錄音效包：${switchId} (${config.name || entry.type})`);
+      console.info(`[Audio] 已載入真實實錄音效包：${switchId}（模式：${entry.type}，名稱：${config.name || switchId}）`);
     } catch (err) {
       entry.status = "fallback";
       console.warn(`[Audio] 未偵測到 ${switchId} 實錄包（改用內建合成音）。原因：${err.message}`);
@@ -119,26 +187,24 @@ class SwitchAudioEngine {
 
     const pack = this.packs.get(switchId);
     if (!pack) {
-      // 背景開始載入實錄包，這次先用備援音避免延遲
       this.loadPack(switchId);
       this._playFallbackDown(switchId, isBigKey);
       return;
     }
 
     if (pack.status === "ready") {
-      const played = this._playRealSample(pack, code, isBigKey);
+      const played = this._playRealSample(pack, code);
       if (played) return;
     }
 
-    // 載入中或無實錄包時退回合成音
     this._playFallbackDown(switchId, isBigKey);
   }
 
-  _playRealSample(pack, code, isBigKey) {
+  _playRealSample(pack, code) {
     const defines = pack.config.defines || {};
     let mvCode = CODE_TO_MECHVIBES[code];
 
-    // 若該按鍵在音效包沒定義，隨機挑一顆有效字母鍵的真實錄音
+    // 若該按鍵在音效包沒定義，隨機挑一顆有效按鍵的真實錄音
     if (!mvCode || !defines[mvCode]) {
       if (pack.validKeys.length === 0) return false;
       mvCode = pack.validKeys[Math.floor(Math.random() * pack.validKeys.length)];
@@ -157,13 +223,18 @@ class SwitchAudioEngine {
       source.buffer = pack.spriteBuffer;
       source.connect(gain);
       gain.connect(this.ctx.destination);
-      source.start(0, startMs / 1000, durationMs / 1000);
+      source.start(0, Math.max(0, startMs / 1000), Math.max(0.05, durationMs / 1000));
       return true;
     }
 
     if (pack.type === "multi") {
-      const filename = typeof def === "string" ? def : pack.config.sound;
-      const buf = pack.multiBuffers.get(filename);
+      const filename = this._extractFilename(def) || (pack.config.sound ? pack.config.sound.replace(/^\.\//, "") : null);
+      let buf = filename ? pack.multiBuffers.get(filename) : null;
+      // 若指定按鍵音檔缺漏，改從已成功載入的音檔隨機取一個
+      if (!buf && pack.multiBuffers.size > 0) {
+        const allBufs = [...pack.multiBuffers.values()];
+        buf = allBufs[Math.floor(Math.random() * allBufs.length)];
+      }
       if (!buf) return false;
       source.buffer = buf;
       source.connect(gain);
