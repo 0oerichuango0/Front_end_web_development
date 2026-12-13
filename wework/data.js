@@ -368,20 +368,20 @@ const KEYBOARD_DATA = {
     },
     {
       id: "frozen_v2",
-      name: "TTC Frozen V2",
-      zhName: "TTC 冰靜軸 V2",
-      type: "靜音線性 (Silent)",
-      badgeClass: "bg-primary-subtle text-primary border-primary-subtle",
-      color: "#38bdf8",
-      actuationForce: "39 gf",
-      preTravel: "2.0 mm",
-      totalTravel: "3.5 mm",
-      soundLabel: "極致低噪悶響 (Silent)",
+      name: "Kailh Box Silent Pink",
+      zhName: "凱華靜音粉軸",
+      type: "靜音線性軸 (Silent Linear)",
+      color: "#f472b6",
+      badgeClass: "border-info-subtle text-info",
+      actuationForce: "35 gf",
+      preTravel: "1.8 mm",
+      totalTravel: "3.6 mm",
+      soundLabel: "極致靜音 (Ultra-Quiet)",
+      desc: "採用凱華 BOX 防塵壁與內部降噪結構，35gf 超輕盈線性觸發，觸底柔和且幾乎無撞擊雜音，實測音量約 30 分貝，直上直下極為順滑。",
       soundLevel: 1,
       tactility: 1,
       smoothness: 5,
-      desc: "近年最熱銷的靜音線性軸，輕克數省力且內建減震結構，深夜打字也不擾人。",
-      bestFor: "宿舍、圖書館、辦公室與深夜遊戲"
+      bestFor: "辦公室、圖書館、深夜打字與需要極度安靜的環境"
     }
   ],
 
