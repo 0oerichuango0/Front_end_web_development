@@ -227,15 +227,21 @@ function buildDrawerControls() {
   });
 }
 
-function selectSwitch(switchId, playPreview = false) {
+// [微調 1] 改為 async 函式，切換軸體時主動預載對應的實錄音效包，載入完成再播放試聽音
+async function selectSwitch(switchId, playPreview = false) {
   state.switchId = switchId;
   els.switchOptions.querySelectorAll("[data-switch]").forEach(b => {
     b.classList.toggle("active", b.dataset.switch === switchId);
   });
   renderSwitchSpecCard();
   updateSummaryAndBom();
+
+  // [微調 1] 等待讀取 sounds/{switchId}/config.json 與真實音檔
+  await audioEngine.loadPack(switchId);
+
   if (playPreview) {
-    audioEngine.playKeyDown(state.switchId, false);
+    // [微調 1] 傳入第三參數 "Space"，讓切換試聽時直接播放真實空白鍵錄音
+    audioEngine.playKeyDown(state.switchId, false, "Space");
   }
 }
 
@@ -369,7 +375,7 @@ function renderKeyboard3D() {
       const dx = Math.abs(e.clientX - Number(el.dataset.downX || 0));
       const dy = Math.abs(e.clientY - Number(el.dataset.downY || 0));
       if (dx < 6 && dy < 6) {
-        triggerKeyPress(code, true);
+        triggerKeyPress(code);
         setTimeout(() => triggerKeyRelease(code), 110);
       }
     });
@@ -521,7 +527,7 @@ function bindPhysicalKeyboard() {
         e.preventDefault();
       }
     }
-    triggerKeyPress(e.code, false);
+    triggerKeyPress(e.code);
   });
 
   window.addEventListener("keyup", (e) => {
@@ -532,7 +538,9 @@ function bindPhysicalKeyboard() {
 function triggerKeyPress(code) {
   const el = keyElementsMap.get(code);
   const isBig = BIG_KEYS.has(code);
-  audioEngine.playKeyDown(state.switchId, isBig);
+
+  // [微調 2] 傳入第三參數 code，讓實錄音效引擎精準對應 Space / Enter / Backspace 等各鍵真實錄音
+  audioEngine.playKeyDown(state.switchId, isBig, code);
 
   state.keyCount++;
   els.lastKeyCode.textContent = code;
