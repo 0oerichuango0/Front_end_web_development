@@ -1,4 +1,6 @@
-// ==================== Web Audio API 真實軸體實錄音效引擎（除錯相容版） ====================
+// ==================== Web Audio API 真實軸體實錄音效引擎 ====================
+// 完整支援 Mechvibes v2 (config_version: "2", audio_file, definitions, timing)
+// 同時向下相容 Mechvibes v1 (sound, defines, single / multi)
 
 const CODE_TO_MECHVIBES = {
   Escape: "1",
@@ -54,13 +56,17 @@ class SwitchAudioEngine {
     this.muted = muted;
   }
 
+  // 同時支援 v2 (definitions) 與 v1 (defines)
   _getDefines(config) {
-    return config.defines || config.keys || config.sounds || {};
+    return config.definitions || config.defines || config.keys || config.sounds || {};
   }
 
   _detectPackType(config, defines, validKeys) {
+    const declared = config.definition_method || config.key_define_type;
     if (validKeys.length > 0) {
       const sample = defines[validKeys[0]];
+      // v2 single 格式：{ timing: [[start, end]] }
+      if (sample && typeof sample === "object" && Array.isArray(sample.timing)) return "single";
       if (typeof sample === "string") return "multi";
       if (Array.isArray(sample) && typeof sample[0] === "string") return "multi";
       if (Array.isArray(sample) && typeof sample[0] === "number") return "single";
@@ -69,7 +75,7 @@ class SwitchAudioEngine {
         return "multi";
       }
     }
-    return config.key_define_type || "single";
+    return declared || "single";
   }
 
   _extractFilename(def) {
@@ -77,21 +83,37 @@ class SwitchAudioEngine {
     if (typeof def === "string") raw = def;
     else if (Array.isArray(def) && typeof def[0] === "string") raw = def[0];
     else if (def && typeof def === "object") {
-      raw = def.down || def.press || Object.values(def).find(v => typeof v === "string");
+      raw = def.down || def.press || def.audio_file || Object.values(def).find(v => typeof v === "string");
     }
     return raw ? raw.replace(/^\.\//, "") : null;
   }
 
-  _extractTimeSlice(def) {
-    if (Array.isArray(def) && typeof def[0] === "number") {
+  // 解析單鍵的時間片段（支援 v2 timing: [[a, b]] 與 v1 [start, duration]）
+  _extractTimeSlice(def, index = 0) {
+    // Mechvibes v2 格式：{ timing: [ [startMs, endMs], ... ] }
+    if (def && typeof def === "object" && Array.isArray(def.timing) && def.timing.length > index) {
+      const pair = def.timing[index];
+      if (Array.isArray(pair) && pair.length >= 2 && typeof pair[0] === "number" && typeof pair[1] === "number") {
+        const [a, b] = pair;
+        // 若 b > a 且 a > 0，視為 [startMs, endMs]；否則視為 [startMs, durationMs]
+        const dur = (b > a && a > 0 && (b - a) < 3000) ? (b - a) : b;
+        return { startMs: a, durationMs: dur };
+      }
+    }
+
+    // Mechvibes v1 格式：[startMs, durationMs]
+    if (index === 0 && Array.isArray(def) && typeof def[0] === "number") {
       return { startMs: def[0], durationMs: def[1] ?? 180 };
     }
-    if (def && typeof def === "object" && (typeof def.start === "number" || typeof def.offset === "number")) {
+
+    // 其他物件格式：{ start, duration }
+    if (index === 0 && def && typeof def === "object" && (typeof def.start === "number" || typeof def.offset === "number")) {
       return {
         startMs: def.start ?? def.offset ?? 0,
         durationMs: def.duration ?? def.length ?? 180
       };
     }
+
     return null;
   }
 
@@ -127,7 +149,8 @@ class SwitchAudioEngine {
 
       if (entry.type === "single") {
         const candidates = [
-          config.sound,
+          config.audio_file,       // Mechvibes v2 欄位（優先）
+          config.sound,            // Mechvibes v1 欄位
           config.sound_file,
           config.audio,
           config.file,
@@ -135,10 +158,7 @@ class SwitchAudioEngine {
           "concatenated_audio.ogg",
           "sound.ogg",
           "sound.wav",
-          "sound.mp3",
-          "audio.ogg",
-          "audio.wav",
-          "audio.mp3"
+          "sound.mp3"
         ].filter(Boolean);
 
         let loadedBuffer = null;
@@ -159,7 +179,7 @@ class SwitchAudioEngine {
         }
         entry.spriteBuffer = loadedBuffer;
         console.info(
-          `[Audio] 已載入實錄包：${switchId}（模式：single，音檔：${loadedFile}，時長：${loadedBuffer.duration.toFixed(2)}s，有效鍵數：${entry.validKeys.length}）`
+          `[Audio] 已載入實錄包：${switchId}（v${config.config_version || "1"} / single，音檔：${loadedFile}，時長：${loadedBuffer.duration.toFixed(2)}s，有效鍵數：${entry.validKeys.length}）`
         );
       } else {
         const uniqueFiles = new Set();
@@ -167,8 +187,9 @@ class SwitchAudioEngine {
           const fn = this._extractFilename(entry.defines[k]);
           if (fn) uniqueFiles.add(fn);
         });
-        if (typeof config.sound === "string" && config.sound) {
-          uniqueFiles.add(config.sound.replace(/^\.\//, ""));
+        const fallbackFile = config.audio_file || config.sound;
+        if (typeof fallbackFile === "string" && fallbackFile) {
+          uniqueFiles.add(fallbackFile.replace(/^\.\//, ""));
         }
 
         await Promise.all([...uniqueFiles].map(async (file) => {
@@ -184,12 +205,8 @@ class SwitchAudioEngine {
           throw new Error(`多檔模式未成功載入任何音檔（共嘗試 ${uniqueFiles.size} 個）`);
         }
         console.info(
-          `[Audio] 已載入實錄包：${switchId}（模式：multi，成功載入 ${entry.multiBuffers.size} 個音檔，有效鍵數：${entry.validKeys.length}）`
+          `[Audio] 已載入實錄包：${switchId}（multi，成功載入 ${entry.multiBuffers.size} 個音檔）`
         );
-      }
-
-      if (entry.validKeys.length === 0) {
-        console.warn(`[Audio] 警告：${switchId} 的 config.json 內找不到有效按鍵定義，欄位有：`, Object.keys(config));
       }
 
       entry.status = "ready";
@@ -198,6 +215,21 @@ class SwitchAudioEngine {
       console.warn(`[Audio] 未偵測到 ${switchId} 實錄包（改用內建合成音）。原因：${err.message}`);
     }
     return entry;
+  }
+
+  _resolveKeyDef(pack, code) {
+    const defines = pack.defines || {};
+    // 1. 優先直接比對瀏覽器鍵碼（Mechvibes v2 格式：KeyA, Space, AltLeft...）
+    if (defines[code]) return { key: code, def: defines[code] };
+    // 2. 其次比對 Mechvibes v1 數字鍵碼
+    const mvCode = CODE_TO_MECHVIBES[code];
+    if (mvCode && defines[mvCode]) return { key: mvCode, def: defines[mvCode] };
+    // 3. 若該鍵未定義，隨機挑一顆有效按鍵
+    if (pack.validKeys.length > 0) {
+      const randKey = pack.validKeys[Math.floor(Math.random() * pack.validKeys.length)];
+      return { key: randKey, def: defines[randKey] };
+    }
+    return null;
   }
 
   playKeyDown(switchId, isBigKey = false, code = "KeyA") {
@@ -212,7 +244,7 @@ class SwitchAudioEngine {
     }
 
     if (pack.status === "ready") {
-      const result = this._playRealSample(pack, code);
+      const result = this._playRealSample(pack, code, 0);
       if (result.ok) {
         if (!pack.loggedPlay) {
           console.info(`[Audio] 實際播放實錄音成功（${switchId}）：`, result.detail);
@@ -226,30 +258,45 @@ class SwitchAudioEngine {
     this._playFallbackDown(switchId, isBigKey);
   }
 
-  _playRealSample(pack, code) {
-    const defines = pack.defines || {};
-    let mvCode = CODE_TO_MECHVIBES[code];
-
-    if (!mvCode || !defines[mvCode]) {
-      if (pack.validKeys.length === 0) {
-        return { ok: false, reason: "defines 內無任何有效按鍵定義" };
+  // 若 v2 音效包有第二組 timing（回彈聲），放開按鍵時一併播放
+  playKeyUp(switchId, code = "KeyA") {
+    if (this.muted || !this.ctx) return;
+    const pack = this.packs.get(switchId);
+    if (pack && pack.status === "ready") {
+      if (pack.type === "single") {
+        this._playRealSample(pack, code, 1);
       }
-      mvCode = pack.validKeys[Math.floor(Math.random() * pack.validKeys.length)];
+      return;
     }
 
-    const def = defines[mvCode];
+    const now = this.ctx.currentTime;
+    if (switchId === "box_jade") {
+      this._synthNoise(now, 4800, 3.5, 0.014, 0.22);
+      this._synthTone(now, 1300, 420, 0.016, 0.12, "triangle");
+    } else if (switchId !== "frozen_v2") {
+      this._synthNoise(now, 1800, 1.5, 0.012, 0.05);
+    }
+  }
+
+  _playRealSample(pack, code, timingIndex = 0) {
+    const resolved = this._resolveKeyDef(pack, code);
+    if (!resolved) {
+      return { ok: false, reason: "defines/definitions 內無任何有效按鍵定義" };
+    }
+
+    const { key, def } = resolved;
     const source = this.ctx.createBufferSource();
     const gain = this.ctx.createGain();
     gain.gain.value = 1.0;
     source.playbackRate.value = 0.98 + Math.random() * 0.04;
 
     if (pack.type === "single" && pack.spriteBuffer) {
-      const slice = this._extractTimeSlice(def);
+      const slice = this._extractTimeSlice(def, timingIndex);
       if (!slice) {
-        return { ok: false, reason: `single 模式無法解析按鍵定義：${JSON.stringify(def)}` };
+        return { ok: false, reason: timingIndex > 0 ? "無回彈音片段" : `無法解析時間定義：${JSON.stringify(def)}` };
       }
       const startSec = Math.max(0, slice.startMs / 1000);
-      const durSec = Math.max(0.05, slice.durationMs / 1000);
+      const durSec = Math.max(0.02, slice.durationMs / 1000);
       if (startSec >= pack.spriteBuffer.duration) {
         return {
           ok: false,
@@ -260,11 +307,12 @@ class SwitchAudioEngine {
       source.connect(gain);
       gain.connect(this.ctx.destination);
       source.start(0, startSec, durSec);
-      return { ok: true, detail: `mvCode=${mvCode}, start=${startSec.toFixed(3)}s, dur=${durSec.toFixed(3)}s` };
+      return { ok: true, detail: `key=${key}, start=${startSec.toFixed(3)}s, dur=${durSec.toFixed(3)}s` };
     }
 
-    if (pack.type === "multi") {
-      const filename = this._extractFilename(def) || (pack.config.sound ? pack.config.sound.replace(/^\.\//, "") : null);
+    if (pack.type === "multi" && timingIndex === 0) {
+      const fallbackFile = pack.config.audio_file || pack.config.sound;
+      const filename = this._extractFilename(def) || (fallbackFile ? fallbackFile.replace(/^\.\//, "") : null);
       let buf = filename ? pack.multiBuffers.get(filename) : null;
       if (!buf && pack.multiBuffers.size > 0) {
         const allBufs = [...pack.multiBuffers.values()];
@@ -277,24 +325,10 @@ class SwitchAudioEngine {
       source.connect(gain);
       gain.connect(this.ctx.destination);
       source.start(0);
-      return { ok: true, detail: `mvCode=${mvCode}, file=${filename}` };
+      return { ok: true, detail: `key=${key}, file=${filename}` };
     }
 
     return { ok: false, reason: `未知模式：${pack.type}` };
-  }
-
-  playKeyUp(switchId) {
-    if (this.muted || !this.ctx) return;
-    const pack = this.packs.get(switchId);
-    if (pack && pack.status === "ready") return;
-
-    const now = this.ctx.currentTime;
-    if (switchId === "box_jade") {
-      this._synthNoise(now, 4800, 3.5, 0.014, 0.22);
-      this._synthTone(now, 1300, 420, 0.016, 0.12, "triangle");
-    } else if (switchId !== "frozen_v2") {
-      this._synthNoise(now, 1800, 1.5, 0.012, 0.05);
-    }
   }
 
   _playFallbackDown(switchId, isBigKey) {
