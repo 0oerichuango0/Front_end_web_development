@@ -1,8 +1,5 @@
-// ==================== Web Audio API 真實軸體實錄音效引擎 ====================
-// 自動偵測 Mechvibes 實錄音效包格式（支援 single 單檔切割 / multi 多檔獨立）
-// 若尚未放入實錄檔案，將自動退回內建合成音
+// ==================== Web Audio API 真實軸體實錄音效引擎（除錯相容版） ====================
 
-// 瀏覽器 KeyboardEvent.code 對應 Mechvibes / uIOhook 鍵碼表
 const CODE_TO_MECHVIBES = {
   Escape: "1",
   Digit1: "2", Digit2: "3", Digit3: "4", Digit4: "5", Digit5: "6",
@@ -29,8 +26,6 @@ class SwitchAudioEngine {
     this.ctx = null;
     this.muted = false;
     this.noiseBuffer = null;
-
-    // 實錄音效包快取：switchId -> { status, type, config, spriteBuffer, multiBuffers, validKeys }
     this.packs = new Map();
   }
 
@@ -59,20 +54,24 @@ class SwitchAudioEngine {
     this.muted = muted;
   }
 
-  // [自動偵測] 從 defines 內容判斷實際上是 single（時間軸陣列）還是 multi（檔名字串）
-  _detectPackType(config, validKeys) {
-    const defines = config.defines || {};
+  _getDefines(config) {
+    return config.defines || config.keys || config.sounds || {};
+  }
+
+  _detectPackType(config, defines, validKeys) {
     if (validKeys.length > 0) {
       const sample = defines[validKeys[0]];
       if (typeof sample === "string") return "multi";
       if (Array.isArray(sample) && typeof sample[0] === "string") return "multi";
-      if (sample && typeof sample === "object" && !Array.isArray(sample)) return "multi";
       if (Array.isArray(sample) && typeof sample[0] === "number") return "single";
+      if (sample && typeof sample === "object") {
+        if (typeof sample.start === "number" || typeof sample.offset === "number") return "single";
+        return "multi";
+      }
     }
     return config.key_define_type || "single";
   }
 
-  // [自動偵測] 從單筆定義中取出實際音檔名稱
   _extractFilename(def) {
     let raw = null;
     if (typeof def === "string") raw = def;
@@ -83,7 +82,19 @@ class SwitchAudioEngine {
     return raw ? raw.replace(/^\.\//, "") : null;
   }
 
-  // 預載指定軸體的實錄音效包
+  _extractTimeSlice(def) {
+    if (Array.isArray(def) && typeof def[0] === "number") {
+      return { startMs: def[0], durationMs: def[1] ?? 180 };
+    }
+    if (def && typeof def === "object" && (typeof def.start === "number" || typeof def.offset === "number")) {
+      return {
+        startMs: def.start ?? def.offset ?? 0,
+        durationMs: def.duration ?? def.length ?? 180
+      };
+    }
+    return null;
+  }
+
   async loadPack(switchId) {
     if (this.packs.has(switchId)) return this.packs.get(switchId);
 
@@ -91,9 +102,11 @@ class SwitchAudioEngine {
       status: "loading",
       type: null,
       config: null,
+      defines: {},
       spriteBuffer: null,
       multiBuffers: new Map(),
-      validKeys: []
+      validKeys: [],
+      loggedPlay: false
     };
     this.packs.set(switchId, entry);
 
@@ -105,39 +118,38 @@ class SwitchAudioEngine {
 
       const config = await res.json();
       entry.config = config;
-
-      const defines = config.defines || {};
-      entry.validKeys = Object.keys(defines).filter(
-        k => defines[k] !== null && defines[k] !== undefined && defines[k] !== ""
+      entry.defines = this._getDefines(config);
+      entry.validKeys = Object.keys(entry.defines).filter(
+        k => entry.defines[k] !== null && entry.defines[k] !== undefined && entry.defines[k] !== ""
       );
 
-      // [修正] 依 defines 實際結構自動判斷 single 或 multi，避免 config.sound 為 undefined
-      entry.type = this._detectPackType(config, entry.validKeys);
+      entry.type = this._detectPackType(config, entry.defines, entry.validKeys);
 
       if (entry.type === "single") {
-        // 依序嘗試 config 內指定的檔名與常見預設檔名
         const candidates = [
           config.sound,
           config.sound_file,
           config.audio,
           config.file,
+          "concatenated_audio.wav",
+          "concatenated_audio.ogg",
           "sound.ogg",
           "sound.wav",
           "sound.mp3",
           "audio.ogg",
           "audio.wav",
-          "audio.mp3",
-          "concatenated_audio.wav",
-          "concatenated_audio.ogg"
+          "audio.mp3"
         ].filter(Boolean);
 
         let loadedBuffer = null;
+        let loadedFile = null;
         for (const filename of [...new Set(candidates)]) {
           const cleanName = String(filename).replace(/^\.\//, "");
           const audioRes = await fetch(`${basePath}/${cleanName}`);
           if (audioRes.ok) {
             const arrayBuf = await audioRes.arrayBuffer();
             loadedBuffer = await this.ctx.decodeAudioData(arrayBuf);
+            loadedFile = cleanName;
             break;
           }
         }
@@ -146,11 +158,13 @@ class SwitchAudioEngine {
           throw new Error(`找不到單一音檔（config 欄位：${Object.keys(config).join(", ")}）`);
         }
         entry.spriteBuffer = loadedBuffer;
+        console.info(
+          `[Audio] 已載入實錄包：${switchId}（模式：single，音檔：${loadedFile}，時長：${loadedBuffer.duration.toFixed(2)}s，有效鍵數：${entry.validKeys.length}）`
+        );
       } else {
-        // multi 模式：收集所有不重複音檔並預先解碼
         const uniqueFiles = new Set();
         entry.validKeys.forEach(k => {
-          const fn = this._extractFilename(defines[k]);
+          const fn = this._extractFilename(entry.defines[k]);
           if (fn) uniqueFiles.add(fn);
         });
         if (typeof config.sound === "string" && config.sound) {
@@ -163,16 +177,22 @@ class SwitchAudioEngine {
             if (!r.ok) return;
             const buf = await this.ctx.decodeAudioData(await r.arrayBuffer());
             entry.multiBuffers.set(file, buf);
-          } catch (_) { /* 略過單一壞檔 */ }
+          } catch (_) {}
         }));
 
         if (entry.multiBuffers.size === 0) {
-          throw new Error(`多檔模式未成功載入任何音檔（共嘗試 ${uniqueFiles.size} 個檔案）`);
+          throw new Error(`多檔模式未成功載入任何音檔（共嘗試 ${uniqueFiles.size} 個）`);
         }
+        console.info(
+          `[Audio] 已載入實錄包：${switchId}（模式：multi，成功載入 ${entry.multiBuffers.size} 個音檔，有效鍵數：${entry.validKeys.length}）`
+        );
+      }
+
+      if (entry.validKeys.length === 0) {
+        console.warn(`[Audio] 警告：${switchId} 的 config.json 內找不到有效按鍵定義，欄位有：`, Object.keys(config));
       }
 
       entry.status = "ready";
-      console.info(`[Audio] 已載入真實實錄音效包：${switchId}（模式：${entry.type}，名稱：${config.name || switchId}）`);
     } catch (err) {
       entry.status = "fallback";
       console.warn(`[Audio] 未偵測到 ${switchId} 實錄包（改用內建合成音）。原因：${err.message}`);
@@ -180,7 +200,6 @@ class SwitchAudioEngine {
     return entry;
   }
 
-  // 播放按鍵按下音效
   playKeyDown(switchId, isBigKey = false, code = "KeyA") {
     if (this.muted) return;
     this.init();
@@ -193,60 +212,77 @@ class SwitchAudioEngine {
     }
 
     if (pack.status === "ready") {
-      const played = this._playRealSample(pack, code);
-      if (played) return;
+      const result = this._playRealSample(pack, code);
+      if (result.ok) {
+        if (!pack.loggedPlay) {
+          console.info(`[Audio] 實際播放實錄音成功（${switchId}）：`, result.detail);
+          pack.loggedPlay = true;
+        }
+        return;
+      }
+      console.warn(`[Audio] ${switchId} 實錄播放失敗，退回合成音。原因：${result.reason}`);
     }
 
     this._playFallbackDown(switchId, isBigKey);
   }
 
   _playRealSample(pack, code) {
-    const defines = pack.config.defines || {};
+    const defines = pack.defines || {};
     let mvCode = CODE_TO_MECHVIBES[code];
 
-    // 若該按鍵在音效包沒定義，隨機挑一顆有效按鍵的真實錄音
     if (!mvCode || !defines[mvCode]) {
-      if (pack.validKeys.length === 0) return false;
+      if (pack.validKeys.length === 0) {
+        return { ok: false, reason: "defines 內無任何有效按鍵定義" };
+      }
       mvCode = pack.validKeys[Math.floor(Math.random() * pack.validKeys.length)];
     }
 
     const def = defines[mvCode];
     const source = this.ctx.createBufferSource();
     const gain = this.ctx.createGain();
-    gain.gain.value = 0.9;
-
-    // 微幅隨機音高 (0.98~1.02) 讓連打更自然像真人敲擊
+    gain.gain.value = 1.0;
     source.playbackRate.value = 0.98 + Math.random() * 0.04;
 
-    if (pack.type === "single" && pack.spriteBuffer && Array.isArray(def)) {
-      const [startMs, durationMs] = def;
+    if (pack.type === "single" && pack.spriteBuffer) {
+      const slice = this._extractTimeSlice(def);
+      if (!slice) {
+        return { ok: false, reason: `single 模式無法解析按鍵定義：${JSON.stringify(def)}` };
+      }
+      const startSec = Math.max(0, slice.startMs / 1000);
+      const durSec = Math.max(0.05, slice.durationMs / 1000);
+      if (startSec >= pack.spriteBuffer.duration) {
+        return {
+          ok: false,
+          reason: `時間起點 ${startSec.toFixed(2)}s 超出音檔總長 ${pack.spriteBuffer.duration.toFixed(2)}s`
+        };
+      }
       source.buffer = pack.spriteBuffer;
       source.connect(gain);
       gain.connect(this.ctx.destination);
-      source.start(0, Math.max(0, startMs / 1000), Math.max(0.05, durationMs / 1000));
-      return true;
+      source.start(0, startSec, durSec);
+      return { ok: true, detail: `mvCode=${mvCode}, start=${startSec.toFixed(3)}s, dur=${durSec.toFixed(3)}s` };
     }
 
     if (pack.type === "multi") {
       const filename = this._extractFilename(def) || (pack.config.sound ? pack.config.sound.replace(/^\.\//, "") : null);
       let buf = filename ? pack.multiBuffers.get(filename) : null;
-      // 若指定按鍵音檔缺漏，改從已成功載入的音檔隨機取一個
       if (!buf && pack.multiBuffers.size > 0) {
         const allBufs = [...pack.multiBuffers.values()];
         buf = allBufs[Math.floor(Math.random() * allBufs.length)];
       }
-      if (!buf) return false;
+      if (!buf) {
+        return { ok: false, reason: `multi 模式找不到對應音檔：${filename}` };
+      }
       source.buffer = buf;
       source.connect(gain);
       gain.connect(this.ctx.destination);
       source.start(0);
-      return true;
+      return { ok: true, detail: `mvCode=${mvCode}, file=${filename}` };
     }
 
-    return false;
+    return { ok: false, reason: `未知模式：${pack.type}` };
   }
 
-  // 回彈音效（若已載入真實實錄包，單次錄音通常已含完整按壓+回彈聲，故不重複疊加假音）
   playKeyUp(switchId) {
     if (this.muted || !this.ctx) return;
     const pack = this.packs.get(switchId);
@@ -261,7 +297,6 @@ class SwitchAudioEngine {
     }
   }
 
-  // ==================== 備援合成音（未放音檔時使用） ====================
   _playFallbackDown(switchId, isBigKey) {
     const now = this.ctx.currentTime;
     const pitchScale = (isBigKey ? 0.76 : 1.0) * (0.96 + Math.random() * 0.08);
